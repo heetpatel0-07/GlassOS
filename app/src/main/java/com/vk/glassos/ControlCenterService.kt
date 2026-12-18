@@ -1,19 +1,28 @@
 package com.vk.glassos
 
 import android.accessibilityservice.AccessibilityService
+import android.app.NotificationManager
+import android.bluetooth.BluetoothAdapter
 import android.content.Context
 import android.content.Intent
-import android.content.res.ColorStateList
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.AlarmClock
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.Gravity
 import android.view.KeyEvent
@@ -24,8 +33,55 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.SeekBar
 import android.widget.TextView
+import kotlin.math.abs
+
+class VSlider(
+    ctx: Context,
+    private val emoji: String,
+    var value: Float,
+    private val onChange: (Float) -> Unit
+) : View(ctx) {
+
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x55FFFFFF }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
+        color = 0x66FFFFFF
+    }
+    private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val path = Path()
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val r = w / 2.3f
+        val rect = RectF(0f, 0f, w, h)
+        path.reset()
+        path.addRoundRect(rect, r, r, Path.Direction.CW)
+        canvas.save()
+        canvas.clipPath(path)
+        canvas.drawRect(rect, track)
+        canvas.drawRect(0f, h * (1f - value), w, h, fill)
+        canvas.restore()
+        canvas.drawRoundRect(rect, r, r, edge)
+        txt.textSize = w * 0.38f
+        canvas.drawText(emoji, w / 2f, h - w * 0.3f, txt)
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                value = (1f - e.y / height).coerceIn(0f, 1f)
+                onChange(value)
+                invalidate()
+            }
+        }
+        return true
+    }
+}
 
 class ControlCenterService : AccessibilityService() {
 
@@ -34,8 +90,15 @@ class ControlCenterService : AccessibilityService() {
     private lateinit var audio: AudioManager
     private var trigger: View? = null
     private var panel: View? = null
+    private var grid: View? = null
+    private var expanded: View? = null
     private var torchOn = false
     private var askedWrite = false
+    private var cell = 0
+    private var gap = 0
+    private var margin = 0
+    private var topPad = 0
+    private val refreshers = mutableListOf<() -> Unit>()
 
     private val torchCb = object : CameraManager.TorchCallback() {
         override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
@@ -73,7 +136,7 @@ class ControlCenterService : AccessibilityService() {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    // ---------- Edge trigger (top right corner, swipe down) ----------
+    // ---------- Edge trigger: swipe down from top-right ----------
 
     private fun addTrigger() {
         val v = View(this)
@@ -110,7 +173,7 @@ class ControlCenterService : AccessibilityService() {
         trigger = v
     }
 
-    // ---------- Panel show / hide ----------
+    // ---------- Show / hide ----------
 
     private fun showPanel() {
         if (panel != null) return
@@ -136,6 +199,8 @@ class ControlCenterService : AccessibilityService() {
     private fun hidePanel() {
         val v = panel ?: return
         panel = null
+        grid = null
+        expanded = null
         v.animate().alpha(0f).setDuration(140).withEndAction {
             try {
                 wm.removeView(v)
@@ -144,7 +209,7 @@ class ControlCenterService : AccessibilityService() {
         }.start()
     }
 
-    // ---------- UI building ----------
+    // ---------- Building blocks ----------
 
     private fun glass(
         radius: Int,
@@ -156,172 +221,382 @@ class ControlCenterService : AccessibilityService() {
             setStroke(dp(1), 0x66FFFFFF)
         }
 
-    private fun tile(emoji: String, label: String, on: Boolean, action: () -> Boolean?): View {
-        val bg = glass(22)
-        fun paint(state: Boolean) {
-            if (state) {
-                bg.setColors(intArrayOf(Color.parseColor("#3B9BFF"), Color.parseColor("#0A84FF")))
+    private fun place(parent: FrameLayout, v: View, col: Int, row: Int, cw: Int = 1, rh: Int = 1) {
+        val w = cell * cw + gap * (cw - 1)
+        val h = cell * rh + gap * (rh - 1)
+        val lp = FrameLayout.LayoutParams(w, h)
+        lp.leftMargin = margin + col * (cell + gap)
+        lp.topMargin = topPad + row * (cell + gap)
+        parent.addView(v, lp)
+    }
+
+    private fun circle(
+        emoji: String,
+        color: String,
+        isOn: () -> Boolean,
+        onTap: () -> Unit,
+        onLong: (() -> Unit)? = null
+    ): TextView {
+        val bg = GradientDrawable()
+        bg.shape = GradientDrawable.OVAL
+        val tv = TextView(this)
+        tv.text = emoji
+        tv.textSize = 24f
+        tv.gravity = Gravity.CENTER
+        tv.background = bg
+        tv.isClickable = true
+        val paint = { bg.setColor(if (isOn()) Color.parseColor(color) else 0x66808080) }
+        paint()
+        refreshers.add(paint)
+        tv.setOnClickListener {
+            onTap()
+            tv.postDelayed({ refreshers.forEach { r -> r() } }, 600)
+            tv.postDelayed({ refreshers.forEach { r -> r() } }, 1600)
+        }
+        if (onLong != null) {
+            tv.setOnLongClickListener {
+                onLong()
+                true
+            }
+        }
+        return tv
+    }
+
+    private fun pill(emoji: String, label: String, isOn: () -> Boolean, onTap: () -> Unit): View {
+        val bg = glass(40)
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.HORIZONTAL
+        box.gravity = Gravity.CENTER_VERTICAL
+        box.background = bg
+        box.setPadding(dp(18), 0, dp(18), 0)
+        box.isClickable = true
+        val icon = TextView(this)
+        icon.text = emoji
+        icon.textSize = 22f
+        val name = TextView(this)
+        name.text = label
+        name.textSize = 15f
+        name.setTextColor(Color.WHITE)
+        name.typeface = Typeface.DEFAULT_BOLD
+        name.setPadding(dp(12), 0, 0, 0)
+        box.addView(icon)
+        box.addView(name)
+        val paint = {
+            if (isOn()) {
+                bg.setColors(intArrayOf(Color.parseColor("#7C7AF0"), Color.parseColor("#5E5CE6")))
             } else {
                 bg.setColors(intArrayOf(0x55FFFFFF, 0x22FFFFFF))
             }
         }
-        paint(on)
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            background = bg
-            isClickable = true
-        }
-        box.addView(TextView(this).apply {
-            text = emoji
-            textSize = 24f
-            gravity = Gravity.CENTER
-        })
-        box.addView(TextView(this).apply {
-            text = label
-            textSize = 11f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-        })
+        paint()
+        refreshers.add(paint)
         box.setOnClickListener {
-            val r = action()
-            if (r != null) paint(r)
+            onTap()
+            box.postDelayed({ refreshers.forEach { r -> r() } }, 600)
         }
         return box
     }
 
-    private fun row(vararg views: View): LinearLayout {
-        val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        views.forEach { v ->
-            r.addView(
-                v,
-                LinearLayout.LayoutParams(0, dp(82), 1f).apply {
-                    setMargins(dp(5), dp(5), dp(5), dp(5))
-                }
-            )
-        }
-        return r
-    }
-
-    private fun slider(emoji: String, max: Int, value: Int, onChange: (Int) -> Unit): View {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = glass(26)
-            setPadding(dp(16), dp(6), dp(16), dp(6))
-        }
-        row.addView(TextView(this).apply {
-            text = emoji
-            textSize = 20f
-        })
-        val sb = SeekBar(this).apply {
-            this.max = max
-            progress = value
-            progressTintList = ColorStateList.valueOf(Color.WHITE)
-            thumbTintList = ColorStateList.valueOf(Color.WHITE)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
-                    if (fromUser) onChange(p)
-                }
-
-                override fun onStartTrackingTouch(s: SeekBar?) {}
-                override fun onStopTrackingTouch(s: SeekBar?) {}
-            })
-        }
-        row.addView(sb, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        return row
-    }
+    // ---------- Main panel ----------
 
     private fun buildPanel(): View {
+        refreshers.clear()
+        expanded = null
+        margin = dp(22)
+        gap = dp(14)
+        topPad = dp(56)
+        cell = (resources.displayMetrics.widthPixels - 2 * margin - 3 * gap) / 4
+
         val root = FrameLayout(this)
-        root.setBackgroundColor(0x55000000)
-        root.setOnClickListener { hidePanel() }
+        root.setBackgroundColor(0x66000000)
 
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = glass(34, 0x66FFFFFF, 0x33FFFFFF)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            isClickable = true
+        var downY = 0f
+        root.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> downY = e.rawY
+                MotionEvent.ACTION_UP -> {
+                    val dy = downY - e.rawY
+                    if (dy > dp(60)) {
+                        hidePanel()
+                    } else if (abs(dy) < dp(10)) {
+                        if (expanded != null) collapse() else hidePanel()
+                    }
+                }
+            }
+            true
         }
 
-        card.addView(
-            row(
-                tile("📶", "Internet", false) { nav(Intent("android.settings.panel.action.INTERNET_CONNECTIVITY")) },
-                tile("🔵", "Bluetooth", false) { nav(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) },
-                tile("✈️", "Airplane", false) { nav(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)) },
-                tile("🔦", "Torch", torchOn) { toggleTorch() }
+        val g = FrameLayout(this)
+        grid = g
+        root.addView(
+            g,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
             )
         )
 
-        val rotateOn = try {
-            Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
-        } catch (_: Exception) {
-            false
+        // --- Connectivity module (2x2) ---
+        val modW = cell * 2 + gap
+        val d = (modW - dp(28) - dp(10)) / 2
+        val conn = LinearLayout(this)
+        conn.orientation = LinearLayout.VERTICAL
+        conn.gravity = Gravity.CENTER
+        conn.background = glass(32)
+        conn.isLongClickable = true
+        conn.setOnLongClickListener {
+            showInternetSheet()
+            true
         }
-        card.addView(
-            row(
-                tile("🔄", "Rotate", rotateOn) { toggleRotate() },
-                tile("📸", "Screenshot", false) { global(GLOBAL_ACTION_TAKE_SCREENSHOT) },
-                tile("🔒", "Lock", false) { global(GLOBAL_ACTION_LOCK_SCREEN) },
-                tile("🔔", "Notifications", false) { global(GLOBAL_ACTION_NOTIFICATIONS) }
-            )
-        )
 
-        val sliderMargin = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { setMargins(dp(5), dp(5), dp(5), dp(5)) }
+        val bAir = circle("✈️", "#FF9F0A", { airplaneOn() },
+            { nav(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)) }, { showInternetSheet() })
+        val bData = circle("📶", "#30D158", { mobileDataOn() },
+            { nav(Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)) }, { showInternetSheet() })
+        val bWifi = circle("🛜", "#0A84FF", { wifiOn() },
+            { toggleWifi() }, { showInternetSheet() })
+        val bBt = circle("🔵", "#0A84FF", { btOn() },
+            { toggleBt() }, { showInternetSheet() })
+
+        val r1 = LinearLayout(this)
+        r1.orientation = LinearLayout.HORIZONTAL
+        val r2 = LinearLayout(this)
+        r2.orientation = LinearLayout.HORIZONTAL
+        for (v in listOf(bAir, bData)) {
+            r1.addView(v, LinearLayout.LayoutParams(d, d).apply { setMargins(dp(5), dp(5), dp(5), dp(5)) })
+        }
+        for (v in listOf(bWifi, bBt)) {
+            r2.addView(v, LinearLayout.LayoutParams(d, d).apply { setMargins(dp(5), dp(5), dp(5), dp(5)) })
+        }
+        conn.addView(r1)
+        conn.addView(r2)
+        place(g, conn, 0, 0, 2, 2)
+
+        // --- Media module (2x2) ---
+        val mediaCard = LinearLayout(this)
+        mediaCard.orientation = LinearLayout.VERTICAL
+        mediaCard.background = glass(32)
+        mediaCard.setPadding(dp(16), dp(14), dp(16), dp(10))
+        val t1 = TextView(this)
+        t1.text = "Media"
+        t1.setTextColor(Color.WHITE)
+        t1.textSize = 15f
+        t1.typeface = Typeface.DEFAULT_BOLD
+        val t2 = TextView(this)
+        t2.text = "Controls any player"
+        t2.setTextColor(Color.argb(180, 255, 255, 255))
+        t2.textSize = 12f
+        mediaCard.addView(t1)
+        mediaCard.addView(t2)
+        mediaCard.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+        val mrow = LinearLayout(this)
+        mrow.orientation = LinearLayout.HORIZONTAL
+        val syms = listOf("⏮" to KeyEvent.KEYCODE_MEDIA_PREVIOUS, "⏯" to KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, "⏭" to KeyEvent.KEYCODE_MEDIA_NEXT)
+        for (s in syms) {
+            val b = TextView(this)
+            b.text = s.first
+            b.textSize = 24f
+            b.gravity = Gravity.CENTER
+            b.setTextColor(Color.WHITE)
+            b.isClickable = true
+            b.setOnClickListener { media(s.second) }
+            mrow.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        mediaCard.addView(mrow)
+        place(g, mediaCard, 2, 0, 2, 2)
+
+        // --- Row 3: rotation lock + ringer, brightness + volume sliders ---
+        place(g, circle("🔒", "#FF9F0A", { rotationLocked() }, { toggleRotate() }), 0, 2)
+        place(g, circle("🔔", "#FF453A", { ringerSilent() }, { toggleRinger() }), 1, 2)
 
         val curBright = try {
             Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
         } catch (_: Exception) {
             128
         }
-        card.addView(slider("☀️", 255, curBright) { p -> setBrightness(p) }, sliderMargin)
+        place(g, VSlider(this, "☀️", curBright / 255f) { v -> setBrightness((v * 255).toInt()) }, 2, 2, 1, 2)
 
         val maxVol = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         val curVol = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-        card.addView(slider("🔊", maxVol, curVol) { p ->
+        place(g, VSlider(this, "🔊", curVol.toFloat() / maxVol) { v ->
             try {
-                audio.setStreamVolume(AudioManager.STREAM_MUSIC, p, 0)
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, (v * maxVol + 0.5f).toInt(), 0)
             } catch (_: Exception) {
             }
-        }, sliderMargin)
+        }, 3, 2, 1, 2)
 
-        card.addView(
-            row(
-                tile("⏮", "Previous", false) { media(KeyEvent.KEYCODE_MEDIA_PREVIOUS); null },
-                tile("⏯", "Play/Pause", false) { media(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE); null },
-                tile("⏭", "Next", false) { media(KeyEvent.KEYCODE_MEDIA_NEXT); null },
-                tile("⚙️", "Settings", false) { nav(Intent(Settings.ACTION_SETTINGS)) }
-            )
-        )
+        // --- Row 4: Focus pill ---
+        place(g, pill("🌙", "Focus", { dndOn() }, { toggleDnd() }), 0, 3, 2, 1)
 
-        root.addView(
-            card,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(dp(12), dp(44), dp(12), 0) }
-        )
+        // --- Row 5: quick actions ---
+        place(g, circle("🔦", "#FFD60A", { torchOn }, { toggleTorch() }), 0, 4)
+        place(g, circle("⏱", "#8E8E93", { false }, { openTimer() }), 1, 4)
+        place(g, circle("🧮", "#8E8E93", { false }, { openCalc() }), 2, 4)
+        place(g, circle("📷", "#8E8E93", { false }, { nav(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) }), 3, 4)
+
+        // --- Row 6: Android equivalents ---
+        place(g, circle("📸", "#8E8E93", { false }, { global(GLOBAL_ACTION_TAKE_SCREENSHOT) }), 0, 5)
+        place(g, circle("🔐", "#8E8E93", { false }, { global(GLOBAL_ACTION_LOCK_SCREEN) }), 1, 5)
+        place(g, circle("🔔", "#8E8E93", { false }, { global(GLOBAL_ACTION_NOTIFICATIONS) }), 2, 5)
+        place(g, circle("⚙️", "#8E8E93", { false }, { nav(Intent(Settings.ACTION_SETTINGS)) }), 3, 5)
+
         return root
+    }
+
+    // ---------- iOS style expanded Internet card ----------
+
+    private fun bigItem(
+        emoji: String,
+        label: String,
+        color: String,
+        isOn: () -> Boolean,
+        onTap: () -> Unit
+    ): View {
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.gravity = Gravity.CENTER
+        val dia = (cell * 0.82f).toInt()
+        col.addView(circle(emoji, color, isOn, onTap), LinearLayout.LayoutParams(dia, dia))
+        val name = TextView(this)
+        name.text = label
+        name.setTextColor(Color.WHITE)
+        name.textSize = 12f
+        name.gravity = Gravity.CENTER
+        name.setPadding(0, dp(6), 0, 0)
+        val st = TextView(this)
+        st.textSize = 11f
+        st.gravity = Gravity.CENTER
+        st.setTextColor(Color.argb(170, 255, 255, 255))
+        val upd = { st.text = if (isOn()) "On" else "Off" }
+        upd()
+        refreshers.add(upd)
+        col.addView(name)
+        col.addView(st)
+        return col
+    }
+
+    private fun showInternetSheet() {
+        val root = panel as? FrameLayout ?: return
+        if (expanded != null) return
+
+        val card = LinearLayout(this)
+        card.orientation = LinearLayout.VERTICAL
+        card.background = glass(36, Color.argb(200, 50, 50, 56), Color.argb(190, 36, 36, 42))
+        card.setPadding(dp(12), dp(18), dp(12), dp(18))
+        card.isClickable = true
+
+        val title = TextView(this)
+        title.text = "Connectivity"
+        title.setTextColor(Color.WHITE)
+        title.textSize = 16f
+        title.typeface = Typeface.DEFAULT_BOLD
+        title.gravity = Gravity.CENTER
+        title.setPadding(0, 0, 0, dp(14))
+        card.addView(title)
+
+        val items1 = listOf(
+            bigItem("✈️", "Airplane", "#FF9F0A", { airplaneOn() }, { nav(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)) }),
+            bigItem("📶", "Mobile Data", "#30D158", { mobileDataOn() }, { nav(Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)) }),
+            bigItem("🛜", "Wi-Fi", "#0A84FF", { wifiOn() }, { toggleWifi() })
+        )
+        val items2 = listOf(
+            bigItem("🔵", "Bluetooth", "#0A84FF", { btOn() }, { toggleBt() }),
+            bigItem("📡", "Hotspot", "#30D158", { false }, { openHotspot() }),
+            bigItem("🌐", "Network", "#8E8E93", { false }, { nav(Intent(Settings.ACTION_WIRELESS_SETTINGS)) })
+        )
+        for (items in listOf(items1, items2)) {
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.setPadding(0, dp(6), 0, dp(6))
+            for (it2 in items) {
+                row.addView(it2, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            card.addView(row)
+        }
+
+        val lp = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        lp.setMargins(margin, topPad, margin, 0)
+        root.addView(card, lp)
+        expanded = card
+        card.alpha = 0f
+        card.animate().alpha(1f).setDuration(150).start()
+        grid?.animate()?.alpha(0.12f)?.setDuration(150)?.start()
+    }
+
+    private fun collapse() {
+        val e = expanded ?: return
+        expanded = null
+        (panel as? FrameLayout)?.removeView(e)
+        grid?.animate()?.alpha(1f)?.setDuration(150)?.start()
+    }
+
+    // ---------- State readers ----------
+
+    private fun wifiOn(): Boolean = try {
+        (applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager).isWifiEnabled
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun btAdapter(): BluetoothAdapter? = try {
+        BluetoothAdapter.getDefaultAdapter()
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun btOn(): Boolean = try {
+        btAdapter()?.isEnabled == true
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun airplaneOn(): Boolean = try {
+        Settings.Global.getInt(contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun mobileDataOn(): Boolean = try {
+        Settings.Global.getInt(contentResolver, "mobile_data", 1) == 1
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun rotationLocked(): Boolean = try {
+        Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 1) == 0
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun ringerSilent(): Boolean = audio.ringerMode != AudioManager.RINGER_MODE_NORMAL
+
+    private fun nm(): NotificationManager =
+        getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+    private fun dndOn(): Boolean = try {
+        val f = nm().currentInterruptionFilter
+        f != NotificationManager.INTERRUPTION_FILTER_ALL &&
+            f != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+    } catch (_: Exception) {
+        false
     }
 
     // ---------- Actions ----------
 
-    private fun nav(intent: Intent): Boolean? {
+    private fun nav(intent: Intent) {
         hidePanel()
         try {
             startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: Exception) {
         }
-        return null
     }
 
-    private fun global(action: Int): Boolean? {
+    private fun global(action: Int) {
         hidePanel()
         Handler(Looper.getMainLooper()).postDelayed({ performGlobalAction(action) }, 350)
-        return null
     }
 
     private fun media(code: Int) {
@@ -329,7 +604,77 @@ class ControlCenterService : AccessibilityService() {
         audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
     }
 
-    private fun toggleTorch(): Boolean {
+    private fun toggleWifi() {
+        try {
+            val w = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            @Suppress("DEPRECATION")
+            val ok = w.setWifiEnabled(!w.isWifiEnabled)
+            if (!ok) nav(Intent("android.settings.panel.action.INTERNET_CONNECTIVITY"))
+        } catch (_: Exception) {
+            nav(Intent(Settings.ACTION_WIFI_SETTINGS))
+        }
+    }
+
+    private fun toggleBt() {
+        try {
+            val a = btAdapter()
+            if (a == null) {
+                nav(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                return
+            }
+            @Suppress("DEPRECATION")
+            val ok = if (a.isEnabled) a.disable() else a.enable()
+            if (!ok) nav(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+        } catch (_: Exception) {
+            nav(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+        }
+    }
+
+    private fun openHotspot() {
+        hidePanel()
+        try {
+            startActivity(
+                Intent().setClassName("com.android.settings", "com.android.settings.TetherSettings")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun openTimer() = nav(Intent(AlarmClock.ACTION_SHOW_TIMERS))
+
+    private fun openCalc() =
+        nav(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR))
+
+    private fun toggleDnd() {
+        try {
+            val n = nm()
+            if (!n.isNotificationPolicyAccessGranted) {
+                nav(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                return
+            }
+            n.setInterruptionFilter(
+                if (dndOn()) NotificationManager.INTERRUPTION_FILTER_ALL
+                else NotificationManager.INTERRUPTION_FILTER_PRIORITY
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun toggleRinger() {
+        try {
+            audio.ringerMode =
+                if (audio.ringerMode == AudioManager.RINGER_MODE_NORMAL) AudioManager.RINGER_MODE_VIBRATE
+                else AudioManager.RINGER_MODE_NORMAL
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun toggleTorch() {
         try {
             val id = cam.cameraIdList.firstOrNull {
                 cam.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
@@ -340,7 +685,6 @@ class ControlCenterService : AccessibilityService() {
             }
         } catch (_: Exception) {
         }
-        return torchOn
     }
 
     private fun ensureWrite(): Boolean {
@@ -359,15 +703,14 @@ class ControlCenterService : AccessibilityService() {
         return false
     }
 
-    private fun toggleRotate(): Boolean? {
-        if (!ensureWrite()) return null
+    private fun toggleRotate() {
+        if (!ensureWrite()) return
         val cur = Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0)
         Settings.System.putInt(
             contentResolver,
             Settings.System.ACCELEROMETER_ROTATION,
             if (cur == 1) 0 else 1
         )
-        return cur != 1
     }
 
     private fun setBrightness(p: Int) {
