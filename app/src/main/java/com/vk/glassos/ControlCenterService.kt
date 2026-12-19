@@ -36,9 +36,305 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
 
+// ====================== Icon drawing (iOS style glyphs) ======================
+
+object Glyphs {
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val fillP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+    private fun tri(c: Canvas, x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) {
+        val p = Path()
+        p.moveTo(x1, y1)
+        p.lineTo(x2, y2)
+        p.lineTo(x3, y3)
+        p.close()
+        c.drawPath(p, fillP)
+    }
+
+    private fun arrowHead(c: Canvas, cx: Float, cy: Float, r: Float, deg: Float) {
+        val t = Math.toRadians(deg.toDouble())
+        val px = (cx + r * Math.cos(t)).toFloat()
+        val py = (cy + r * Math.sin(t)).toFloat()
+        val dx = (-Math.sin(t)).toFloat()
+        val dy = Math.cos(t).toFloat()
+        val rx = Math.cos(t).toFloat()
+        val ry = Math.sin(t).toFloat()
+        tri(
+            c,
+            px + dx * 9f, py + dy * 9f,
+            px + rx * 8f, py + ry * 8f,
+            px - rx * 8f, py - ry * 8f
+        )
+    }
+
+    private fun lockShape(c: Canvas, cx: Float, cy: Float, k: Float) {
+        c.drawRoundRect(
+            RectF(cx - 11f * k, cy - 2f * k, cx + 11f * k, cy + 16f * k),
+            4f * k, 4f * k, fillP
+        )
+        stroke.strokeWidth = 5f + 2f * k
+        val p = Path()
+        p.moveTo(cx - 7f * k, cy - 2f * k)
+        p.lineTo(cx - 7f * k, cy - 8f * k)
+        p.arcTo(RectF(cx - 7f * k, cy - 15f * k, cx + 7f * k, cy - 1f * k), 180f, 180f)
+        p.lineTo(cx + 7f * k, cy - 2f * k)
+        c.drawPath(p, stroke)
+    }
+
+    private fun bell(c: Canvas) {
+        val p = Path()
+        p.moveTo(50f, 26f)
+        p.cubicTo(38f, 26f, 34f, 37f, 34f, 48f)
+        p.lineTo(34f, 56f)
+        p.lineTo(27f, 65f)
+        p.lineTo(73f, 65f)
+        p.lineTo(66f, 56f)
+        p.lineTo(66f, 48f)
+        p.cubicTo(66f, 37f, 62f, 26f, 50f, 26f)
+        p.close()
+        c.drawPath(p, fillP)
+        c.drawCircle(50f, 73f, 5.5f, fillP)
+        c.drawCircle(50f, 22f, 4f, fillP)
+    }
+
+    fun draw(c: Canvas, kind: String, left: Float, top: Float, size: Float, color: Int) {
+        stroke.color = color
+        fillP.color = color
+        stroke.strokeWidth = 6f
+        c.save()
+        c.translate(left, top)
+        val s = size / 100f
+        c.scale(s, s)
+        when (kind) {
+            "airplane" -> {
+                c.save()
+                c.rotate(45f, 50f, 50f)
+                stroke.strokeWidth = 9f
+                c.drawLine(50f, 26f, 50f, 72f, stroke)
+                val w = Path()
+                w.moveTo(50f, 46f); w.lineTo(76f, 60f); w.lineTo(76f, 66f)
+                w.lineTo(50f, 58f); w.lineTo(24f, 66f); w.lineTo(24f, 60f); w.close()
+                c.drawPath(w, fillP)
+                val t = Path()
+                t.moveTo(50f, 66f); t.lineTo(62f, 78f); t.lineTo(62f, 82f)
+                t.lineTo(50f, 77f); t.lineTo(38f, 82f); t.lineTo(38f, 78f); t.close()
+                c.drawPath(t, fillP)
+                c.restore()
+            }
+            "cellular" -> {
+                val xs = floatArrayOf(28f, 41f, 54f, 67f)
+                val hs = floatArrayOf(14f, 26f, 38f, 50f)
+                for (i in 0..3) {
+                    c.drawRoundRect(RectF(xs[i], 72f - hs[i], xs[i] + 10f, 72f), 3f, 3f, fillP)
+                }
+            }
+            "wifi" -> {
+                stroke.strokeWidth = 6.5f
+                for (r in floatArrayOf(14f, 28f, 42f)) {
+                    c.drawArc(RectF(50f - r, 68f - r, 50f + r, 68f + r), 225f, 90f, false, stroke)
+                }
+                c.drawCircle(50f, 68f, 5.5f, fillP)
+            }
+            "bluetooth" -> {
+                val p = Path()
+                p.moveTo(34f, 64f); p.lineTo(66f, 36f); p.lineTo(50f, 22f)
+                p.lineTo(50f, 78f); p.lineTo(66f, 64f); p.lineTo(34f, 36f)
+                c.drawPath(p, stroke)
+            }
+            "hotspot" -> {
+                c.drawCircle(50f, 50f, 6f, fillP)
+                for (r in floatArrayOf(17f, 31f)) {
+                    val rect = RectF(50f - r, 50f - r, 50f + r, 50f + r)
+                    c.drawArc(rect, 135f, 90f, false, stroke)
+                    c.drawArc(rect, -45f, 90f, false, stroke)
+                }
+            }
+            "rotlock" -> {
+                c.drawArc(RectF(16f, 16f, 84f, 84f), -60f, 300f, false, stroke)
+                arrowHead(c, 50f, 50f, 34f, 240f)
+                lockShape(c, 50f, 53f, 0.85f)
+            }
+            "bell" -> bell(c)
+            "bellslash" -> {
+                bell(c)
+                stroke.strokeWidth = 7f
+                c.drawLine(26f, 24f, 76f, 80f, stroke)
+            }
+            "moon" -> {
+                val a = Path()
+                a.addCircle(50f, 50f, 25f, Path.Direction.CW)
+                val b = Path()
+                b.addCircle(62f, 40f, 20f, Path.Direction.CW)
+                a.op(b, Path.Op.DIFFERENCE)
+                c.drawPath(a, fillP)
+            }
+            "torch" -> {
+                val h = Path()
+                h.moveTo(37f, 20f); h.lineTo(63f, 20f); h.lineTo(58f, 36f); h.lineTo(42f, 36f); h.close()
+                c.drawPath(h, fillP)
+                c.drawRoundRect(RectF(42f, 39f, 58f, 80f), 5f, 5f, fillP)
+            }
+            "timer" -> {
+                c.drawCircle(50f, 56f, 22f, stroke)
+                c.drawLine(50f, 56f, 60f, 43f, stroke)
+                c.drawLine(44f, 22f, 56f, 22f, stroke)
+                c.drawLine(50f, 22f, 50f, 32f, stroke)
+            }
+            "calc" -> {
+                stroke.strokeWidth = 5f
+                c.drawRoundRect(RectF(30f, 20f, 70f, 80f), 7f, 7f, stroke)
+                c.drawRoundRect(RectF(37f, 27f, 63f, 41f), 3f, 3f, fillP)
+                for (ix in 0..2) {
+                    for (iy in 0..2) {
+                        c.drawCircle(40f + ix * 10f, 51f + iy * 10f, 3.2f, fillP)
+                    }
+                }
+            }
+            "camera" -> {
+                stroke.strokeWidth = 5.5f
+                c.drawRoundRect(RectF(22f, 34f, 78f, 74f), 9f, 9f, stroke)
+                val p = Path()
+                p.moveTo(38f, 34f); p.lineTo(43f, 26f); p.lineTo(57f, 26f); p.lineTo(62f, 34f)
+                c.drawPath(p, stroke)
+                c.drawCircle(50f, 54f, 11f, stroke)
+            }
+            "shot" -> {
+                val a = 26f
+                val b = 74f
+                val l = 13f
+                val p = Path()
+                for (sx in floatArrayOf(a, b)) {
+                    for (sy in floatArrayOf(a, b)) {
+                        val dx = if (sx == a) l else -l
+                        val dy = if (sy == a) l else -l
+                        p.moveTo(sx, sy + dy)
+                        p.lineTo(sx, sy)
+                        p.lineTo(sx + dx, sy)
+                    }
+                }
+                c.drawPath(p, stroke)
+                c.drawRoundRect(RectF(40f, 40f, 60f, 60f), 4f, 4f, stroke)
+            }
+            "lock" -> lockShape(c, 50f, 50f, 1.5f)
+            "gear" -> {
+                stroke.strokeWidth = 7f
+                c.drawCircle(50f, 50f, 16f, stroke)
+                for (i in 0 until 8) {
+                    c.save()
+                    c.rotate(i * 45f, 50f, 50f)
+                    c.drawLine(50f, 22f, 50f, 31f, stroke)
+                    c.restore()
+                }
+            }
+            "globe" -> {
+                stroke.strokeWidth = 5f
+                c.drawCircle(50f, 50f, 27f, stroke)
+                c.drawOval(RectF(38f, 23f, 62f, 77f), stroke)
+                c.drawLine(23f, 50f, 77f, 50f, stroke)
+            }
+            "sun" -> {
+                c.drawCircle(50f, 50f, 12f, fillP)
+                for (i in 0 until 8) {
+                    c.save()
+                    c.rotate(i * 45f, 50f, 50f)
+                    c.drawLine(50f, 16f, 50f, 26f, stroke)
+                    c.restore()
+                }
+            }
+            "speaker" -> {
+                val p = Path()
+                p.moveTo(20f, 42f); p.lineTo(33f, 42f); p.lineTo(49f, 28f)
+                p.lineTo(49f, 72f); p.lineTo(33f, 58f); p.lineTo(20f, 58f); p.close()
+                c.drawPath(p, fillP)
+                for (r in floatArrayOf(14f, 26f)) {
+                    c.drawArc(RectF(49f - r, 50f - r, 49f + r, 50f + r), -45f, 90f, false, stroke)
+                }
+            }
+            "prev" -> {
+                tri(c, 74f, 32f, 74f, 68f, 50f, 50f)
+                tri(c, 50f, 32f, 50f, 68f, 26f, 50f)
+            }
+            "next" -> {
+                tri(c, 26f, 32f, 26f, 68f, 50f, 50f)
+                tri(c, 50f, 32f, 50f, 68f, 74f, 50f)
+            }
+            "play" -> tri(c, 34f, 28f, 34f, 72f, 74f, 50f)
+            else -> {}
+        }
+        c.restore()
+    }
+}
+
+class GlyphView(ctx: Context, private val kind: String, private val color: Int) : View(ctx) {
+    override fun onDraw(canvas: Canvas) {
+        val s = minOf(width, height).toFloat()
+        Glyphs.draw(canvas, kind, (width - s) / 2f, (height - s) / 2f, s, color)
+    }
+}
+
+class IconButton(
+    ctx: Context,
+    kindInit: String,
+    private val activeColor: Int,
+    private val lightActive: Boolean
+) : View(ctx) {
+
+    var kind: String = kindInit
+        set(v) {
+            field = v
+            invalidate()
+        }
+
+    var on: Boolean = false
+        set(v) {
+            field = v
+            invalidate()
+        }
+
+    private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+        color = Color.argb(70, 255, 255, 255)
+    }
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val fg: Int
+        if (on) {
+            if (lightActive) {
+                bg.color = Color.WHITE
+                fg = activeColor
+            } else {
+                bg.color = activeColor
+                fg = Color.WHITE
+            }
+        } else {
+            bg.color = Color.argb(110, 110, 110, 118)
+            fg = Color.WHITE
+        }
+        val r = minOf(w, h) / 2f
+        c.drawCircle(w / 2f, h / 2f, r, bg)
+        c.drawCircle(w / 2f, h / 2f, r - 1f, rim)
+        val gs = minOf(w, h) * 0.62f
+        Glyphs.draw(c, kind, (w - gs) / 2f, (h - gs) / 2f, gs, fg)
+    }
+
+    override fun setPressed(pressed: Boolean) {
+        super.setPressed(pressed)
+        val s = if (pressed) 0.9f else 1f
+        animate().scaleX(s).scaleY(s).setDuration(90).start()
+    }
+}
+
 class VSlider(
     ctx: Context,
-    private val emoji: String,
+    private val kind: String,
     var value: Float,
     private val onChange: (Float) -> Unit
 ) : View(ctx) {
@@ -50,7 +346,6 @@ class VSlider(
         strokeWidth = 3f
         color = 0x66FFFFFF
     }
-    private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val path = Path()
 
     override fun onDraw(canvas: Canvas) {
@@ -66,8 +361,9 @@ class VSlider(
         canvas.drawRect(0f, h * (1f - value), w, h, fill)
         canvas.restore()
         canvas.drawRoundRect(rect, r, r, edge)
-        txt.textSize = w * 0.38f
-        canvas.drawText(emoji, w / 2f, h - w * 0.3f, txt)
+        val gs = w * 0.5f
+        val glyphColor = if (value > 0.16f) Color.argb(230, 90, 90, 96) else Color.WHITE
+        Glyphs.draw(canvas, kind, (w - gs) / 2f, h - gs - w * 0.18f, gs, glyphColor)
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -82,6 +378,8 @@ class VSlider(
         return true
     }
 }
+
+// ====================== The service ======================
 
 class ControlCenterService : AccessibilityService() {
 
@@ -136,6 +434,12 @@ class ControlCenterService : AccessibilityService() {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
+    private fun statusBarH(): Int {
+        val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+        val h = if (id > 0) resources.getDimensionPixelSize(id) else 0
+        return maxOf(h, dp(32))
+    }
+
     // ---------- Edge trigger: swipe down from top-right ----------
 
     private fun addTrigger() {
@@ -149,7 +453,7 @@ class ControlCenterService : AccessibilityService() {
                     fired = false
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (!fired && e.rawY - startY > dp(30)) {
+                    if (!fired && e.rawY - startY > dp(20)) {
                         fired = true
                         showPanel()
                     }
@@ -157,10 +461,10 @@ class ControlCenterService : AccessibilityService() {
             }
             true
         }
-        val w = resources.displayMetrics.widthPixels / 2
+        val w = (resources.displayMetrics.widthPixels * 0.55f).toInt()
         val lp = WindowManager.LayoutParams(
             w,
-            dp(20),
+            statusBarH(),
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -194,6 +498,11 @@ class ControlCenterService : AccessibilityService() {
         panel = v
         v.alpha = 0f
         v.animate().alpha(1f).setDuration(180).start()
+        if (Build.VERSION.SDK_INT >= 31) {
+            Handler(Looper.getMainLooper()).postDelayed({
+                performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+            }, 120)
+        }
     }
 
     private fun hidePanel() {
@@ -231,38 +540,33 @@ class ControlCenterService : AccessibilityService() {
     }
 
     private fun circle(
-        emoji: String,
+        kind: String,
         color: String,
+        light: Boolean,
         isOn: () -> Boolean,
         onTap: () -> Unit,
         onLong: (() -> Unit)? = null
-    ): TextView {
-        val bg = GradientDrawable()
-        bg.shape = GradientDrawable.OVAL
-        val tv = TextView(this)
-        tv.text = emoji
-        tv.textSize = 24f
-        tv.gravity = Gravity.CENTER
-        tv.background = bg
-        tv.isClickable = true
-        val paint = { bg.setColor(if (isOn()) Color.parseColor(color) else 0x66808080) }
+    ): IconButton {
+        val btn = IconButton(this, kind, Color.parseColor(color), light)
+        btn.isClickable = true
+        val paint = { btn.on = isOn() }
         paint()
         refreshers.add(paint)
-        tv.setOnClickListener {
+        btn.setOnClickListener {
             onTap()
-            tv.postDelayed({ refreshers.forEach { r -> r() } }, 600)
-            tv.postDelayed({ refreshers.forEach { r -> r() } }, 1600)
+            btn.postDelayed({ refreshers.forEach { r -> r() } }, 600)
+            btn.postDelayed({ refreshers.forEach { r -> r() } }, 1600)
         }
         if (onLong != null) {
-            tv.setOnLongClickListener {
+            btn.setOnLongClickListener {
                 onLong()
                 true
             }
         }
-        return tv
+        return btn
     }
 
-    private fun pill(emoji: String, label: String, isOn: () -> Boolean, onTap: () -> Unit): View {
+    private fun pill(kind: String, label: String, isOn: () -> Boolean, onTap: () -> Unit): View {
         val bg = glass(40)
         val box = LinearLayout(this)
         box.orientation = LinearLayout.HORIZONTAL
@@ -270,16 +574,14 @@ class ControlCenterService : AccessibilityService() {
         box.background = bg
         box.setPadding(dp(18), 0, dp(18), 0)
         box.isClickable = true
-        val icon = TextView(this)
-        icon.text = emoji
-        icon.textSize = 22f
+        val icon = GlyphView(this, kind, Color.WHITE)
         val name = TextView(this)
         name.text = label
         name.textSize = 15f
         name.setTextColor(Color.WHITE)
         name.typeface = Typeface.DEFAULT_BOLD
-        name.setPadding(dp(12), 0, 0, 0)
-        box.addView(icon)
+        name.setPadding(dp(10), 0, 0, 0)
+        box.addView(icon, LinearLayout.LayoutParams(dp(30), dp(30)))
         box.addView(name)
         val paint = {
             if (isOn()) {
@@ -349,13 +651,13 @@ class ControlCenterService : AccessibilityService() {
             true
         }
 
-        val bAir = circle("✈️", "#FF9F0A", { airplaneOn() },
+        val bAir = circle("airplane", "#FF9F0A", false, { airplaneOn() },
             { nav(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)) }, { showInternetSheet() })
-        val bData = circle("📶", "#30D158", { mobileDataOn() },
+        val bData = circle("cellular", "#30D158", false, { mobileDataOn() },
             { nav(Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)) }, { showInternetSheet() })
-        val bWifi = circle("🛜", "#0A84FF", { wifiOn() },
+        val bWifi = circle("wifi", "#0A84FF", false, { wifiOn() },
             { toggleWifi() }, { showInternetSheet() })
-        val bBt = circle("🔵", "#0A84FF", { btOn() },
+        val bBt = circle("bluetooth", "#0A84FF", false, { btOn() },
             { toggleBt() }, { showInternetSheet() })
 
         val r1 = LinearLayout(this)
@@ -391,54 +693,59 @@ class ControlCenterService : AccessibilityService() {
         mediaCard.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
         val mrow = LinearLayout(this)
         mrow.orientation = LinearLayout.HORIZONTAL
-        val syms = listOf("⏮" to KeyEvent.KEYCODE_MEDIA_PREVIOUS, "⏯" to KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, "⏭" to KeyEvent.KEYCODE_MEDIA_NEXT)
-        for (s in syms) {
-            val b = TextView(this)
-            b.text = s.first
-            b.textSize = 24f
-            b.gravity = Gravity.CENTER
-            b.setTextColor(Color.WHITE)
+        val keys = listOf(
+            "prev" to KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+            "play" to KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            "next" to KeyEvent.KEYCODE_MEDIA_NEXT
+        )
+        for (k in keys) {
+            val b = GlyphView(this, k.first, Color.WHITE)
             b.isClickable = true
-            b.setOnClickListener { media(s.second) }
-            mrow.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            b.setOnClickListener { media(k.second) }
+            mrow.addView(b, LinearLayout.LayoutParams(0, dp(38), 1f))
         }
         mediaCard.addView(mrow)
         place(g, mediaCard, 2, 0, 2, 2)
 
-        // --- Row 3: rotation lock + ringer, brightness + volume sliders ---
-        place(g, circle("🔒", "#FF9F0A", { rotationLocked() }, { toggleRotate() }), 0, 2)
-        place(g, circle("🔔", "#FF453A", { ringerSilent() }, { toggleRinger() }), 1, 2)
+        // --- Row 3: rotation lock + ringer, sliders ---
+        place(g, circle("rotlock", "#FF453A", true, { rotationLocked() }, { toggleRotate() }), 0, 2)
+
+        val ringer = circle("bell", "#FF453A", true, { ringerSilent() }, { toggleRinger() })
+        ringer.kind = if (ringerSilent()) "bellslash" else "bell"
+        refreshers.add { ringer.kind = if (ringerSilent()) "bellslash" else "bell" }
+        place(g, ringer, 1, 2)
 
         val curBright = try {
             Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
         } catch (_: Exception) {
             128
         }
-        place(g, VSlider(this, "☀️", curBright / 255f) { v -> setBrightness((v * 255).toInt()) }, 2, 2, 1, 2)
+        place(g, VSlider(this, "sun", curBright / 255f) { v -> setBrightness((v * 255).toInt()) }, 2, 2, 1, 2)
 
         val maxVol = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         val curVol = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-        place(g, VSlider(this, "🔊", curVol.toFloat() / maxVol) { v ->
+        place(g, VSlider(this, "speaker", curVol.toFloat() / maxVol) { v ->
             try {
                 audio.setStreamVolume(AudioManager.STREAM_MUSIC, (v * maxVol + 0.5f).toInt(), 0)
             } catch (_: Exception) {
             }
         }, 3, 2, 1, 2)
 
-        // --- Row 4: Focus pill ---
-        place(g, pill("🌙", "Focus", { dndOn() }, { toggleDnd() }), 0, 3, 2, 1)
+        // --- Row 4: Focus ---
+        place(g, pill("moon", "Focus", { dndOn() }, { toggleDnd() }), 0, 3, 2, 1)
 
-        // --- Row 5: quick actions ---
-        place(g, circle("🔦", "#FFD60A", { torchOn }, { toggleTorch() }), 0, 4)
-        place(g, circle("⏱", "#8E8E93", { false }, { openTimer() }), 1, 4)
-        place(g, circle("🧮", "#8E8E93", { false }, { openCalc() }), 2, 4)
-        place(g, circle("📷", "#8E8E93", { false }, { nav(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) }), 3, 4)
+        // --- Row 5 ---
+        place(g, circle("torch", "#3A3A3C", true, { torchOn }, { toggleTorch() }), 0, 4)
+        place(g, circle("timer", "#8E8E93", false, { false }, { openTimer() }), 1, 4)
+        place(g, circle("calc", "#8E8E93", false, { false }, { openCalc() }), 2, 4)
+        place(g, circle("camera", "#8E8E93", false, { false },
+            { nav(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) }), 3, 4)
 
         // --- Row 6: Android equivalents ---
-        place(g, circle("📸", "#8E8E93", { false }, { global(GLOBAL_ACTION_TAKE_SCREENSHOT) }), 0, 5)
-        place(g, circle("🔐", "#8E8E93", { false }, { global(GLOBAL_ACTION_LOCK_SCREEN) }), 1, 5)
-        place(g, circle("🔔", "#8E8E93", { false }, { global(GLOBAL_ACTION_NOTIFICATIONS) }), 2, 5)
-        place(g, circle("⚙️", "#8E8E93", { false }, { nav(Intent(Settings.ACTION_SETTINGS)) }), 3, 5)
+        place(g, circle("shot", "#8E8E93", false, { false }, { global(GLOBAL_ACTION_TAKE_SCREENSHOT) }), 0, 5)
+        place(g, circle("lock", "#8E8E93", false, { false }, { global(GLOBAL_ACTION_LOCK_SCREEN) }), 1, 5)
+        place(g, circle("bell", "#8E8E93", false, { false }, { global(GLOBAL_ACTION_NOTIFICATIONS) }), 2, 5)
+        place(g, circle("gear", "#8E8E93", false, { false }, { nav(Intent(Settings.ACTION_SETTINGS)) }), 3, 5)
 
         return root
     }
@@ -446,7 +753,7 @@ class ControlCenterService : AccessibilityService() {
     // ---------- iOS style expanded Internet card ----------
 
     private fun bigItem(
-        emoji: String,
+        kind: String,
         label: String,
         color: String,
         isOn: () -> Boolean,
@@ -456,7 +763,7 @@ class ControlCenterService : AccessibilityService() {
         col.orientation = LinearLayout.VERTICAL
         col.gravity = Gravity.CENTER
         val dia = (cell * 0.82f).toInt()
-        col.addView(circle(emoji, color, isOn, onTap), LinearLayout.LayoutParams(dia, dia))
+        col.addView(circle(kind, color, false, isOn, onTap), LinearLayout.LayoutParams(dia, dia))
         val name = TextView(this)
         name.text = label
         name.setTextColor(Color.WHITE)
@@ -495,14 +802,17 @@ class ControlCenterService : AccessibilityService() {
         card.addView(title)
 
         val items1 = listOf(
-            bigItem("✈️", "Airplane", "#FF9F0A", { airplaneOn() }, { nav(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)) }),
-            bigItem("📶", "Mobile Data", "#30D158", { mobileDataOn() }, { nav(Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)) }),
-            bigItem("🛜", "Wi-Fi", "#0A84FF", { wifiOn() }, { toggleWifi() })
+            bigItem("airplane", "Airplane", "#FF9F0A", { airplaneOn() },
+                { nav(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)) }),
+            bigItem("cellular", "Mobile Data", "#30D158", { mobileDataOn() },
+                { nav(Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)) }),
+            bigItem("wifi", "Wi-Fi", "#0A84FF", { wifiOn() }, { toggleWifi() })
         )
         val items2 = listOf(
-            bigItem("🔵", "Bluetooth", "#0A84FF", { btOn() }, { toggleBt() }),
-            bigItem("📡", "Hotspot", "#30D158", { false }, { openHotspot() }),
-            bigItem("🌐", "Network", "#8E8E93", { false }, { nav(Intent(Settings.ACTION_WIRELESS_SETTINGS)) })
+            bigItem("bluetooth", "Bluetooth", "#0A84FF", { btOn() }, { toggleBt() }),
+            bigItem("hotspot", "Hotspot", "#30D158", { false }, { openHotspot() }),
+            bigItem("globe", "Network", "#8E8E93", { false },
+                { nav(Intent(Settings.ACTION_WIRELESS_SETTINGS)) })
         )
         for (items in listOf(items1, items2)) {
             val row = LinearLayout(this)
